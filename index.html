@@ -88,6 +88,13 @@ input,textarea{font-family:inherit;}
 .icon-btn.solid{background:var(--accent); border-color:transparent;}
 .icon-btn.solid:active{background:#e85e17;}
 .header-actions{display:flex; gap:8px;}
+@media (max-width:520px){ .header-actions{gap:6px;} .icon-btn{font-size:0; gap:0;} }
+#cloudBtn{position:relative;}
+#cloudBtn::after{content:''; position:absolute; top:3px; right:3px; width:8px; height:8px; border-radius:50%; background:#9aa3ad; border:1.5px solid #fff;}
+#cloudBtn[data-state="ok"]::after{background:#2fbf71;}
+#cloudBtn[data-state="sync"]::after{background:#f0a020; animation:pulse-dot 1s infinite;}
+#cloudBtn[data-state="error"]::after{background:#e5484d;}
+#cloudBtn[data-state="offline"]::after, #cloudBtn[data-state="login"]::after{background:#f0a020;}
 
 /* Segmented tab bar */
 .tabbar-wrap{
@@ -307,7 +314,8 @@ input[type="text"]{
   text-align:center; font-size:13.5px; font-weight:600; background:var(--surface);
   transition:border-color .15s, box-shadow .15s;
 }
-input[type="text"]:focus{outline:none; border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-dim);}
+input[type="password"]{width:100%; border:1.5px solid var(--line, #d9dde3); border-radius:10px; background:#fff; color:var(--ink); font-family:inherit;}
+input[type="text"]:focus, input[type="password"]:focus{outline:none; border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-dim);}
 td input[type="text"]{font-family:'IBM Plex Mono',monospace; font-weight:600;}
 
 .diff-tag{
@@ -463,7 +471,7 @@ textarea:focus{outline:none; border-color:var(--accent); box-shadow:0 0 0 3px va
 .modal-icon.danger svg{color:var(--danger);}
 .modal-box h3{margin:0 0 5px; font-size:16.5px; font-weight:800; color:var(--ink);}
 .modal-box p{margin:0 0 16px; font-size:12.5px; color:var(--sub); line-height:1.5;}
-.modal-box input[type="text"]{
+.modal-box input[type="text"], .modal-box input[type="password"]{
   text-align:left; font-size:15px; padding:12px 13px; margin-bottom:6px;
 }
 .modal-err{color:var(--danger); font-size:11.5px; font-weight:600; min-height:16px; margin-bottom:6px;}
@@ -558,6 +566,9 @@ textarea:focus{outline:none; border-color:var(--accent); box-shadow:0 0 0 3px va
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
           Athlet
         </button>
+        <button class="icon-btn" id="cloudBtn" data-state="off" onclick="openCloudModal()" aria-label="Cloud-Speicher">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18a5 5 0 01-.6-9.96A6 6 0 0118 9a4.5 4.5 0 01-.5 9H7z"/></svg>
+        </button>
         <button class="icon-btn" onclick="openBackupModal()" aria-label="Datensicherung">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3m0 12l-4-4m4 4l4-4M5 21h14a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2z"/><circle cx="16.5" cy="18" r=".6" fill="currentColor" stroke="none"/></svg>
         </button>
@@ -610,7 +621,7 @@ let currentAthleteKey = null;
 let saveFlashTimer = null;
 
 /* ---------- persistence ---------- */
-function save() {
+function collectData() {
     const data = [];
     document.querySelectorAll('.content').forEach(c => {
         const id = c.id;
@@ -624,9 +635,19 @@ function save() {
         obj.rowOrder = cat2Body ? Array.from(cat2Body.querySelectorAll('tr')).map(tr => tr.dataset.rowId).filter(Boolean) : [];
         data.push(obj);
     });
+    return data;
+}
+function persistLocal() {
+    const data = collectData();
+    cloudStamp(data);
     localStorage.setItem('anzugDataLR_v16', JSON.stringify(data));
+}
+function save() {
+    if(window.__cloudReloading) return;
+    persistLocal();
     flashSaved();
     checkBackupReminder();
+    cloudScheduleSync();
 }
 
 function flashSaved(){
@@ -854,6 +875,8 @@ function handleImportFile(input){
             data.sheets.forEach(s => {
                 if(!s || !s.id) return;
                 if(byId.has(s.id)) updatedCount++; else addedCount++;
+                s.modifiedAt = Date.now();
+                { const mm = metaGet(); mm.mod[s.id] = { sig: null, ts: s.modifiedAt }; delete mm.tomb[s.id]; metaSave(); }
                 byId.set(s.id, s);
             });
             localStorage.setItem(DATA_KEY, JSON.stringify(Array.from(byId.values())));
@@ -916,7 +939,7 @@ function openAddModal(){
 /* ---------- athlete roster (persistent name list) ---------- */
 const ROSTER_KEY = 'anzugAthletenListe_v1';
 function loadRoster(){ try { return JSON.parse(localStorage.getItem(ROSTER_KEY)) || []; } catch(e){ return []; } }
-function saveRoster(list){ localStorage.setItem(ROSTER_KEY, JSON.stringify(list)); }
+function saveRoster(list){ localStorage.setItem(ROSTER_KEY, JSON.stringify(list)); cloudKvTouch('roster'); }
 function addToRoster(name){
     const list = loadRoster();
     if(!list.some(n => n.toLowerCase() === name.toLowerCase())){
@@ -997,7 +1020,7 @@ function proceedToAthlete(name){
 /* ---------- gender selection ---------- */
 const GENDER_KEY = 'anzugGeschlecht_v1';
 function loadGenderMap(){ try { return JSON.parse(localStorage.getItem(GENDER_KEY)) || {}; } catch(e){ return {}; } }
-function saveGenderMap(map){ localStorage.setItem(GENDER_KEY, JSON.stringify(map)); }
+function saveGenderMap(map){ localStorage.setItem(GENDER_KEY, JSON.stringify(map)); cloudKvTouch('gender'); }
 function getGenderFor(name){ return loadGenderMap()[athleteKey(name)] || null; }
 function setGenderFor(name, gender){ const map = loadGenderMap(); map[athleteKey(name)] = gender; saveGenderMap(map); }
 function getGender(sId){ const el = document.getElementById(sId); return (el && el.dataset.gender === 'herren') ? 'herren' : 'damen'; }
@@ -1064,13 +1087,14 @@ function openDeleteSuitModal(sheetId, suitLabel){
 function confirmDelete(){
     if(pendingDeleteMode === 'athlete'){
         const key = pendingDeleteKey;
+        cloudMarkDeleted(Array.from(document.querySelectorAll(`.content[data-athlete-key="${CSS.escape(key)}"]`)).map(el => el.id));
         document.querySelectorAll(`.content[data-athlete-key="${CSS.escape(key)}"]`).forEach(el => el.remove());
         closeModal();
         afterDeleteCleanup();
         showToast('Athlet gelöscht');
     } else if(pendingDeleteMode === 'suit'){
         const el = document.getElementById(pendingDeleteId);
-        if(el) el.remove();
+        if(el){ cloudMarkDeleted([el.id]); el.remove(); }
         closeModal();
         afterDeleteCleanup();
         showToast('Anzug gelöscht');
@@ -2521,6 +2545,311 @@ function copySuitValues(src, dst, o){
 
 function safeFileSegment(s){ return String(s).normalize('NFKD').replace(/[^\w\-]+/g,'_').replace(/_+/g,'_').replace(/^_|_$/g,''); }
 
+/* ---------- cloud sync (Supabase) ---------- */
+const CLOUD_CFG_KEY = 'anzugCloudCfg_v1';
+const CLOUD_META_KEY = 'anzugCloudMeta_v1';
+const SUPABASE_CDN = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js';
+let cloudMeta = null, cloudClient = null, cloudUser = null, cloudStatus = 'off', cloudMsg = '';
+let cloudRunning = false, cloudAgain = false, cloudTimer = null, cloudLast = 0, appReady = false;
+
+function cloudCfg(){ try { return JSON.parse(localStorage.getItem(CLOUD_CFG_KEY)) || null; } catch(e){ return null; } }
+function metaGet(){
+    if(!cloudMeta){
+        try { cloudMeta = JSON.parse(localStorage.getItem(CLOUD_META_KEY)) || {}; } catch(e){ cloudMeta = {}; }
+        cloudMeta.mod = cloudMeta.mod || {}; cloudMeta.tomb = cloudMeta.tomb || {}; cloudMeta.kv = cloudMeta.kv || {};
+    }
+    return cloudMeta;
+}
+function metaSave(){ try { localStorage.setItem(CLOUD_META_KEY, JSON.stringify(cloudMeta)); } catch(e){} }
+function sheetSig(o){ const c = Object.assign({}, o); delete c.modifiedAt; return JSON.stringify(c); }
+
+/* Zeitstempel pro Protokoll: ändert sich nur, wenn sich der Inhalt wirklich ändert */
+function cloudStamp(data){
+    const m = metaGet();
+    const prev = {};
+    try { (JSON.parse(localStorage.getItem(DATA_KEY)) || []).forEach(s => prev[s.id] = s); } catch(e){}
+    data.forEach(o => {
+        const sig = sheetSig(o);
+        let e = m.mod[o.id];
+        if(!e){ e = m.mod[o.id] = { sig: sig, ts: prev[o.id] ? (prev[o.id].modifiedAt || 0) : Date.now() }; }
+        else if(e.sig === null){ e.sig = sig; }
+        else if(e.sig !== sig){ e.sig = sig; e.ts = Date.now(); }
+        o.modifiedAt = e.ts;
+        delete m.tomb[o.id];
+    });
+    metaSave();
+}
+function cloudAdoptSigs(){
+    const m = metaGet();
+    collectData().forEach(o => { const e = m.mod[o.id]; if(e && e.sig === null) e.sig = sheetSig(o); });
+    metaSave();
+}
+function cloudMarkDeleted(ids){
+    const m = metaGet();
+    ids.forEach(id => { m.tomb[id] = Date.now(); delete m.mod[id]; });
+    metaSave();
+}
+function cloudKvTouch(k){ const m = metaGet(); m.kv[k] = Date.now(); metaSave(); cloudScheduleSync(); }
+
+function cloudScheduleSync(ms){
+    if(!cloudCfg()) return;
+    clearTimeout(cloudTimer);
+    cloudTimer = setTimeout(() => cloudSync(false), ms || 3500);
+}
+function isEditingNow(){
+    const a = document.activeElement;
+    if(a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA')) return true;
+    const ov = document.getElementById('modalOverlay');
+    return !!(ov && ov.classList.contains('show'));
+}
+
+function cloudSetStatus(s, msg){
+    cloudStatus = s; cloudMsg = msg || '';
+    const b = document.getElementById('cloudBtn');
+    if(b) b.dataset.state = s;
+    const l = document.getElementById('cloudState');
+    if(l) l.textContent = cloudStatusText();
+}
+function cloudStatusText(){
+    const t = { off:'Nicht eingerichtet', login:'Nicht angemeldet', sync:'Synchronisiere …', ok:'Synchron' + (cloudLast ? ' · ' + new Date(cloudLast).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'}) : ''), offline:'Offline – wird später abgeglichen', error:'Fehler' };
+    return (t[cloudStatus] || cloudStatus) + (cloudMsg ? ': ' + cloudMsg : '');
+}
+
+function cloudLoadLib(){
+    return new Promise((res, rej) => {
+        if(window.supabase && window.supabase.createClient) return res();
+        const s = document.createElement('script');
+        s.src = SUPABASE_CDN;
+        s.onload = () => res();
+        s.onerror = () => rej(new Error('Supabase-Bibliothek nicht ladbar (offline?)'));
+        document.head.appendChild(s);
+    });
+}
+async function cloudConnect(){
+    const cfg = cloudCfg();
+    if(!cfg || !cfg.url || !cfg.key) return false;
+    const sig = cfg.url + '|' + cfg.key;
+    if(!cloudClient || cloudClient.__sig !== sig){
+        await cloudLoadLib();
+        cloudClient = window.supabase.createClient(cfg.url, cfg.key, { auth: { persistSession: true, autoRefreshToken: true } });
+        cloudClient.__sig = sig;
+    }
+    const r = await cloudClient.auth.getSession();
+    cloudUser = r && r.data && r.data.session ? r.data.session.user : null;
+    return !!cloudUser;
+}
+
+async function cloudSync(manual){
+    if(cloudRunning){ cloudAgain = true; return; }
+    if(!appReady || window.__cloudReloading) return;
+    if(!cloudCfg()){ cloudSetStatus('off'); return; }
+    if(!navigator.onLine){ cloudSetStatus('offline'); return; }
+    cloudRunning = true;
+    cloudSetStatus('sync');
+    try {
+        if(!(await cloudConnect())){ cloudSetStatus('login'); return; }
+        const reloading = await cloudRun();
+        if(!reloading){ cloudLast = Date.now(); cloudSetStatus('ok'); }
+    } catch(e){
+        console.warn('Cloud-Sync', e);
+        cloudSetStatus('error', (e && e.message) ? e.message : String(e));
+    } finally {
+        cloudRunning = false;
+        if(cloudAgain){ cloudAgain = false; cloudScheduleSync(1500); }
+    }
+}
+
+async function cloudRun(){
+    const c = cloudClient, m = metaGet();
+    persistLocal();
+    const localArr = JSON.parse(localStorage.getItem(DATA_KEY)) || [];
+    const L = new Map(localArr.map(s => [s.id, s]));
+    const tsOf = id => { const e = m.mod[id]; return e ? e.ts : ((L.get(id) || {}).modifiedAt || 0); };
+
+    const rs = await c.from('anzug_sheets').select('id,modified_at,deleted');
+    if(rs.error) throw rs.error;
+    const rem = rs.data || [];
+    const R = new Map(rem.map(r => [r.id, r]));
+    const rk = await c.from('anzug_kv').select('key,value,modified_at');
+    if(rk.error) throw rk.error;
+    const kvRem = rk.data || [];
+
+    const pushIds = [], pullIds = [], dropIds = [], pushDel = [];
+    rem.forEach(r => {
+        const l = L.get(r.id), tomb = m.tomb[r.id], rt = Number(r.modified_at) || 0;
+        if(r.deleted){
+            if(l){ if(tsOf(r.id) > rt) pushIds.push(r.id); else dropIds.push(r.id); }
+            return;
+        }
+        if(tomb){
+            if(tomb >= rt) pushDel.push(r.id);
+            else { delete m.tomb[r.id]; pullIds.push(r.id); }
+            return;
+        }
+        if(!l){ pullIds.push(r.id); return; }
+        const lt = tsOf(r.id);
+        if(rt > lt) pullIds.push(r.id); else if(lt > rt) pushIds.push(r.id);
+    });
+    L.forEach((s, id) => { if(!R.has(id)) pushIds.push(id); });
+    Object.keys(m.tomb).forEach(id => { if(!R.has(id)) delete m.tomb[id]; });
+
+    const KV = { roster: ROSTER_KEY, gender: GENDER_KEY };
+    const kvPull = [], kvPush = [];
+    Object.keys(KV).forEach(k => {
+        const r = kvRem.find(x => x.key === k);
+        const lt = m.kv[k] || 0;
+        let lv = null; try { lv = JSON.parse(localStorage.getItem(KV[k])); } catch(e){}
+        const rt = r ? (Number(r.modified_at) || 0) : -1;
+        if(r && rt > lt) kvPull.push(r);
+        else if(lv != null && (!r || lt > rt)){
+            if(!lt) m.kv[k] = Date.now();
+            kvPush.push({ key: k, value: lv, modified_at: m.kv[k] });
+        }
+    });
+
+    /* ---- hochladen ---- */
+    const now = Date.now();
+    const rows = [];
+    let stamped = false;
+    pushIds.forEach(id => {
+        const s = L.get(id);
+        let ts = tsOf(id);
+        if(!ts){ ts = now; stamped = true; m.mod[id] = m.mod[id] || { sig: sheetSig(s), ts: 0 }; m.mod[id].ts = ts; s.modifiedAt = ts; }
+        rows.push({ id: id, athlete_key: athleteKey(s.name || ''), athlete_name: s.name || '', suit: s.suit || '', gender: s.gender === 'herren' ? 'herren' : 'damen', status: s.status || 'progress', data: s, modified_at: ts, deleted: false });
+    });
+    if(stamped) localStorage.setItem(DATA_KEY, JSON.stringify(localArr));
+    pushDel.forEach(id => rows.push({ id: id, data: {}, modified_at: m.tomb[id], deleted: true }));
+    for(let i = 0; i < rows.length; i += 15){
+        const up = await c.from('anzug_sheets').upsert(rows.slice(i, i + 15), { onConflict: 'id' });
+        if(up.error) throw up.error;
+    }
+    if(kvPush.length){
+        const up = await c.from('anzug_kv').upsert(kvPush, { onConflict: 'key' });
+        if(up.error) throw up.error;
+    }
+    metaSave();
+
+    /* ---- herunterladen ---- */
+    if(!pullIds.length && !dropIds.length && !kvPull.length) return false;
+    if(isEditingNow()){ cloudAgain = true; return false; }   // später erneut, nicht beim Tippen
+    const planned = {};
+    pullIds.concat(dropIds).forEach(id => planned[id] = tsOf(id));
+    let pulled = [];
+    if(pullIds.length){
+        const pr = await c.from('anzug_sheets').select('id,modified_at,data').in('id', pullIds);
+        if(pr.error) throw pr.error;
+        pulled = pr.data || [];
+    }
+    if(isEditingNow()){ cloudAgain = true; return false; }
+    persistLocal();
+    let arr = JSON.parse(localStorage.getItem(DATA_KEY)) || [];
+    const cur = id => { const e = m.mod[id]; return e ? e.ts : 0; };
+    let changed = false;
+    pulled.forEach(r => {
+        if(cur(r.id) !== planned[r.id] && m.mod[r.id]) return;          // inzwischen lokal geändert
+        if(!r.data || typeof r.data !== 'object') return;
+        const obj = r.data; obj.id = r.id; obj.modifiedAt = Number(r.modified_at) || 0;
+        const i = arr.findIndex(s => s.id === r.id);
+        if(i >= 0) arr[i] = obj; else arr.push(obj);
+        m.mod[r.id] = { sig: null, ts: obj.modifiedAt };
+        delete m.tomb[r.id];
+        changed = true;
+    });
+    dropIds.forEach(id => {
+        if(m.mod[id] && cur(id) !== planned[id]) return;
+        arr = arr.filter(s => s.id !== id);
+        delete m.mod[id];
+        changed = true;
+    });
+    kvPull.forEach(r => {
+        localStorage.setItem(KV[r.key], JSON.stringify(r.value));
+        m.kv[r.key] = Number(r.modified_at) || 0;
+        changed = true;
+    });
+    if(!changed) return false;
+    if(!m.backedUp){ try { localStorage.setItem('anzugPreSyncBackup', JSON.stringify(localArr)); m.backedUp = true; } catch(e){} }
+    window.__cloudReloading = true;
+    localStorage.setItem(DATA_KEY, JSON.stringify(arr));
+    metaSave();
+    try {
+        const act = document.querySelector('.content.active');
+        if(act) sessionStorage.setItem('anzugResume', JSON.stringify({ id: act.id, key: act.dataset.athleteKey }));
+    } catch(e){}
+    setTimeout(() => location.reload(), 150);
+    return true;
+}
+
+/* ---------- Cloud-Dialog ---------- */
+function openCloudModal(){
+    const cfg = cloudCfg() || {};
+    const box = document.getElementById('modalBox');
+    const logged = !!cloudUser;
+    box.innerHTML = `
+        <div class="modal-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18a5 5 0 01-.6-9.96A6 6 0 0118 9a4.5 4.5 0 01-.5 9H7z"/></svg></div>
+        <h3>Cloud-Speicher</h3>
+        <p id="cloudState" style="font-weight:700;">${cloudStatusText()}</p>
+        ${logged ? `<p style="margin-top:-4px;">Angemeldet als <b>${(cloudUser.email||'').replace(/[<>&]/g,'')}</b></p>` : ''}
+        <input type="text" id="cloudUrl" placeholder="Project URL (https://xxxx.supabase.co)" value="${(cfg.url||'').replace(/"/g,'')}" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <input type="text" id="cloudKey" placeholder="anon / publishable Key" value="${(cfg.key||'').replace(/"/g,'')}" autocomplete="off" autocapitalize="off" spellcheck="false" style="margin-top:8px;">
+        ${logged ? '' : `
+        <input type="text" id="cloudMail" placeholder="E-Mail" value="${(cfg.mail||'').replace(/"/g,'')}" autocomplete="username" autocapitalize="off" spellcheck="false" style="margin-top:8px;">
+        <input type="password" id="cloudPw" placeholder="Passwort" autocomplete="current-password" style="margin-top:8px;">`}
+        <div class="modal-err" id="cloudErr"></div>
+        <div class="modal-actions" style="flex-direction:column;">
+            ${logged
+              ? `<button class="btn-confirm" onclick="cloudSaveCfg(); cloudSync(true)">Jetzt synchronisieren</button>
+                 <button class="btn-cancel" onclick="cloudLogout()">Abmelden</button>`
+              : `<button class="btn-confirm" onclick="cloudLogin()">Anmelden &amp; synchronisieren</button>`}
+            <button class="btn-cancel" onclick="closeModal()">Schließen</button>
+        </div>`;
+    openModal();
+}
+function cloudSaveCfg(){
+    const url = document.getElementById('cloudUrl').value.trim().replace(/\/+$/, '');
+    const key = document.getElementById('cloudKey').value.trim();
+    const mailEl = document.getElementById('cloudMail');
+    const old = cloudCfg() || {};
+    localStorage.setItem(CLOUD_CFG_KEY, JSON.stringify({ url: url, key: key, mail: mailEl ? mailEl.value.trim() : (old.mail || '') }));
+    return { url: url, key: key };
+}
+async function cloudLogin(){
+    const err = document.getElementById('cloudErr');
+    const cfg = cloudSaveCfg();
+    const mail = document.getElementById('cloudMail').value.trim();
+    const pw = document.getElementById('cloudPw').value;
+    if(!/^https:\/\/.+/.test(cfg.url) || !cfg.key || !mail || !pw){ err.textContent = 'Bitte URL, Key, E-Mail und Passwort ausfüllen.'; return; }
+    err.textContent = 'Anmelden …';
+    try {
+        cloudClient = null;
+        await cloudLoadLib();
+        cloudClient = window.supabase.createClient(cfg.url, cfg.key, { auth: { persistSession: true, autoRefreshToken: true } });
+        cloudClient.__sig = cfg.url + '|' + cfg.key;
+        const r = await cloudClient.auth.signInWithPassword({ email: mail, password: pw });
+        if(r.error) throw r.error;
+        cloudUser = r.data.user;
+        closeModal();
+        showToast('Angemeldet');
+        cloudSync(true);
+    } catch(e){
+        err.textContent = (e && e.message) ? e.message : 'Anmeldung fehlgeschlagen';
+    }
+}
+async function cloudLogout(){
+    try { if(cloudClient) await cloudClient.auth.signOut(); } catch(e){}
+    cloudUser = null;
+    cloudSetStatus('login');
+    closeModal();
+    showToast('Abgemeldet');
+}
+async function cloudInit(){
+    cloudSetStatus(!cloudCfg() ? 'off' : (navigator.onLine ? 'sync' : 'offline'));
+    cloudScheduleSync(600);
+    setInterval(() => { if(!document.hidden) cloudSync(false); }, 60000);
+    document.addEventListener('visibilitychange', () => { if(!document.hidden) cloudScheduleSync(500); });
+    window.addEventListener('online', () => cloudScheduleSync(500));
+    window.addEventListener('offline', () => cloudSetStatus('offline'));
+}
+
 /* ---------- print ---------- */
 function printProtocol() {
     const activeContent = document.querySelector('.content.active');
@@ -2531,7 +2860,15 @@ function printProtocol() {
 /* ---------- init ---------- */
 if(sheets.length){ sheets.forEach(s => createSheet(s.name, s.suit || 'Anzug 1', s.gender || 'damen', s)); selectAthlete(athleteKey(sheets[0].name)); }
 else { renderEmptyState(); }
+try {
+    const rs = JSON.parse(sessionStorage.getItem('anzugResume') || 'null');
+    sessionStorage.removeItem('anzugResume');
+    if(rs && document.getElementById(rs.id)){ selectAthlete(rs.key); show(rs.id); }
+} catch(e){}
 checkBackupReminder();
+appReady = true;
+cloudAdoptSigs();
+cloudInit();
 </script>
 </body>
 </html>
