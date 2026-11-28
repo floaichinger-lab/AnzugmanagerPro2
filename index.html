@@ -2552,7 +2552,13 @@ const SUPABASE_CDN = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/
 let cloudMeta = null, cloudClient = null, cloudUser = null, cloudStatus = 'off', cloudMsg = '';
 let cloudRunning = false, cloudAgain = false, cloudTimer = null, cloudLast = 0, appReady = false;
 
-function cloudCfg(){ try { return JSON.parse(localStorage.getItem(CLOUD_CFG_KEY)) || null; } catch(e){ return null; } }
+const CLOUD_DEFAULT = { url: 'https://tuiukiabejqxgfswvtgt.supabase.co', key: 'sb_publishable_k9xLlqYWfJdE0GX3K1VkmQ_CfI6ykdd' };
+function cloudCfg(){
+    let c = null;
+    try { c = JSON.parse(localStorage.getItem(CLOUD_CFG_KEY)); } catch(e){}
+    c = c || {};
+    return { url: c.url || CLOUD_DEFAULT.url, key: c.key || CLOUD_DEFAULT.key, mail: c.mail || '' };
+}
 function metaGet(){
     if(!cloudMeta){
         try { cloudMeta = JSON.parse(localStorage.getItem(CLOUD_META_KEY)) || {}; } catch(e){ cloudMeta = {}; }
